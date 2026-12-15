@@ -1,0 +1,24 @@
+# Cụm từ báo mức giá (price_level). Mỗi dòng một cụm, không phân biệt hoa thường.
+# Chỉ dùng để biết câu có nêu mức giá hay không. AI chọn economy, mid_range hoặc premium.
+rẻ
+giá rẻ
+bình dân
+tiết kiệm
+giá mềm
+giá phải chăng
+phải chăng
+giá hợp lý
+hợp túi tiền
+giá vừa phải
+tầm trung
+trung cấp
+mức trung bình
+cao cấp
+hạng sang
+sang trọng
+đắt tiền
+giá cao
+premium
+cheap
+affordable
+luxury

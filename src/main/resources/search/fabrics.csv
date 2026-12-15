@@ -1,0 +1,27 @@
+# Demo fabrics, filled by hand. Prices are VND per meter.
+# One fabric per line. No commas inside a value. Several tags in one column are separated by |
+# A fabric suited to a specific garment also carries the general tag: top (shirt, t_shirt, jacket, blazer, ao_dai)
+# and pants (trousers, shorts), because a customer who just says "áo" or "quần" means any of them.
+# Every tag must be an id from catalog/fabric-keywords.json (the file is checked at startup).
+id,name,price_per_meter,fabric_type,characteristics,garment_types,occasions,seasons
+cotton_poplin,Cotton poplin,95000,cotton,breathable|absorbent|soft,shirt|top|dress,office|casual,spring|summer
+cotton_jersey,Cotton thun co giãn (jersey),85000,cotton,breathable|absorbent|soft|stretchy,t_shirt|top,casual|sport,spring|summer|autumn
+cotton_twill,Cotton kaki (twill),120000,cotton,durable|thick,pants|trousers|jacket|uniform|top,office|casual|outdoor,spring|autumn
+cotton_flannel,Cotton flannel,110000,cotton,warm|soft|thick,shirt|top,casual,autumn|winter
+cotton_organic,Cotton hữu cơ,180000,cotton,breathable|absorbent|soft,t_shirt|top|shirt,casual,spring|summer
+linen_pure,Linen nguyên chất,220000,linen,breathable|lightweight|absorbent,shirt|dress|trousers|top|pants,casual|office,spring|summer
+linen_cotton,Linen pha cotton,150000,linen,breathable|lightweight|soft,shirt|dress|trousers|top|pants,office|casual,summer
+silk_habotai,Lụa tơ tằm,450000,silk,soft|lightweight|breathable,dress|ao_dai|shirt|top,formal,spring|summer|autumn
+satin_poly,Satin polyester,130000,satin,soft|lightweight,dress|skirt|ao_dai|top,formal,autumn|winter
+wool_flannel,Len flannel,350000,wool,warm|thick|soft|durable,jacket|blazer|trousers|top|pants,office|formal,autumn|winter
+wool_coarse,Len thô,280000,wool,warm|thick|itchy,jacket|top,outdoor|casual,autumn|winter
+wool_suiting,Len pha vải vest,320000,wool,wrinkle_resistant|durable|warm,blazer|trousers|jacket|top|pants,office|formal,spring|autumn|winter
+denim_classic,Denim 12oz,160000,denim,durable|thick,pants|jacket|shorts|skirt|top,casual|outdoor,spring|autumn|winter
+denim_light,Denim mỏng 6oz,140000,denim,breathable|lightweight|durable,shirt|pants|shorts|dress|top,casual,spring|summer
+poly_easycare,Polyester chống nhăn,70000,polyester,wrinkle_resistant|quick_drying|durable|lightweight,uniform|trousers|shirt|skirt|top|pants,office,summer|autumn
+poly_sport,Polyester thể thao (dry-fit),90000,polyester,quick_drying|lightweight|stretchy|breathable,sportswear|t_shirt|shorts|top|pants,sport|outdoor,summer|rainy_season
+nylon_shell,Dù nylon chống nước,75000,nylon,water_resistant|quick_drying|lightweight|durable,jacket|top,outdoor,rainy_season|autumn|winter
+viscose_drape,Viscose (rayon),80000,viscose,soft|breathable|lightweight,dress|shirt|skirt|top,casual|office,spring|summer
+velvet_soft,Nhung mềm,240000,velvet,soft|warm|thick,dress|ao_dai|jacket|skirt|top,formal,autumn|winter
+chiffon_voan,Voan chiffon,110000,chiffon,lightweight|transparent|soft,dress|skirt|ao_dai|top,formal|casual,spring|summer
+spandex_blend,Thun lạnh poly-spandex,95000,spandex,stretchy|soft|quick_drying,sportswear|t_shirt|pants|top,sport|casual,spring|summer

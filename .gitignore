@@ -1,0 +1,36 @@
+# Maven build output
+target/
+*.class
+dependency-reduced-pom.xml
+
+# Customer data: pending-mappings.jsonl contains real sentences.
+# Keep it out of the repository and never share it.
+pending-mappings*.jsonl
+
+# IDE and editor files
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+.factorypath
+.apt_generated/
+*.swp
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local environment overrides and secrets
+.env
+.env.*
+
+# Logs and crash dumps
+*.log
+hs_err_pid*
+replay_pid*
+*.hprof

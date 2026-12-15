@@ -1,0 +1,60 @@
+{
+  "fabric_types": {
+    "cotton": "Natural cotton fabric: soft, absorbent, common for everyday shirts (cotton, vải bông, coton).",
+    "linen": "Natural flax linen: airy and cool, wrinkles easily (linen, vải lanh, đũi lanh).",
+    "silk": "Natural silk: smooth, shiny, delicate (lụa, tơ tằm, silk).",
+    "wool": "Wool or wool-knit fabric: warm, used in cold weather (len, wool).",
+    "denim": "Sturdy twill fabric used for jeans (denim, vải bò, vải jean).",
+    "polyester": "Synthetic polyester: durable, dries fast, wrinkle resistant (polyester, vải poly, PE).",
+    "viscose": "Semi-synthetic viscose or rayon: soft, drapes well (viscose, rayon).",
+    "nylon": "Synthetic nylon: strong, smooth, light (nylon, ni lông, vải dù).",
+    "spandex": "Elastic synthetic fiber blended for stretch (spandex, elastane, lycra).",
+    "chiffon": "Sheer, light, flowing fabric (chiffon, vải voan).",
+    "satin": "Glossy smooth satin weave (satin, sa tanh).",
+    "velvet": "Soft fabric with a short dense pile (nhung, velvet, vải nhung)."
+  },
+  "characteristics": {
+    "breathable": "Lets air through and feels cool in hot weather (thoáng, thoáng khí, mát, mặc mát, không bí, không nóng).",
+    "absorbent": "Absorbs sweat and moisture (thấm hút, hút mồ hôi, thấm mồ hôi).",
+    "soft": "Soft and gentle on the skin (mềm, mềm mại, mịn, êm da).",
+    "lightweight": "Light in weight, thin and airy (nhẹ, nhẹ tênh, mỏng nhẹ).",
+    "stretchy": "Stretches and recovers its shape (co giãn, co dãn, đàn hồi).",
+    "wrinkle_resistant": "Resists wrinkles, needs little ironing (ít nhăn, không nhăn, chống nhăn, khỏi ủi).",
+    "warm": "Keeps body heat in (ấm, giữ ấm, ấm áp).",
+    "water_resistant": "Repels water (chống nước, kháng nước, chống thấm).",
+    "quick_drying": "Dries quickly after washing or sweat (mau khô, nhanh khô).",
+    "durable": "Long lasting and resistant to wear (bền, chắc, dai, chịu mài mòn).",
+    "transparent": "See-through, shows the skin or lining (xuyên thấu, trong suốt, lộ da).",
+    "itchy": "Scratchy or irritating on the skin (ngứa, gây ngứa, rát da, châm chích).",
+    "thick": "Thick, heavy cloth (dày, dày dặn)."
+  },
+  "garment_types": {
+    "top": "A top or shirt when no specific type is stated (áo).",
+    "shirt": "Dress shirt or blouse (áo sơ mi, sơ mi, áo kiểu).",
+    "t_shirt": "T-shirt or knit casual top (áo thun, áo phông).",
+    "pants": "Pants or trousers in general (quần).",
+    "trousers": "Formal or long trousers (quần âu, quần tây, quần dài).",
+    "skirt": "A separate skirt (chân váy, váy rời).",
+    "dress": "A one-piece dress (đầm, váy liền, váy).",
+    "jacket": "Outer jacket or windbreaker (áo khoác, áo gió, jacket).",
+    "blazer": "Tailored blazer or suit jacket (blazer, áo vest).",
+    "ao_dai": "Vietnamese traditional long dress (áo dài).",
+    "shorts": "Shorts (quần đùi, quần short, quần soóc).",
+    "sportswear": "Athletic clothing (đồ thể thao, quần áo tập, đồ tập).",
+    "uniform": "Uniforms (đồng phục)."
+  },
+  "occasions": {
+    "office": "Wearing to work or an office (đi làm, công sở, văn phòng).",
+    "casual": "Relaxed everyday wear (hằng ngày, thường ngày, đi chơi, dạo phố).",
+    "formal": "Formal events such as parties and weddings (đi tiệc, đám cưới, trang trọng).",
+    "sport": "Exercise or sports (tập gym, chạy bộ, tập luyện).",
+    "outdoor": "Outdoor activity, hiking or travel (ngoài trời, đi phượt, leo núi, dã ngoại)."
+  },
+  "seasons": {
+    "spring": "Spring season (mùa xuân).",
+    "summer": "Hot season or hot weather (mùa hè, mùa hạ, trời nóng, nắng nóng).",
+    "autumn": "Autumn season (mùa thu).",
+    "winter": "Cold season or cold weather (mùa đông, trời lạnh, rét).",
+    "rainy_season": "Rainy season (mùa mưa, trời mưa)."
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "intent": {"advice_type": "find_fabric"},
+  "mentions": [
+    {"phrase": "áo", "group": "garment_types", "role": "preferred"},
+    {"phrase": "đi làm", "group": "occasions", "role": "preferred"},
+    {"phrase": "mùa hè", "group": "seasons", "role": "preferred"},
+    {"phrase": "thoáng mát", "group": "characteristics", "role": "preferred"}
+  ],
+  "preferences": {"price_level": null, "target_price": null},
+  "constraints": {
+    "budget": {
+      "currency": "VND",
+      "basis": "unspecified",
+      "lower": null,
+      "upper": {"amount": 200000, "inclusive": false}
+    }
+  }
+}

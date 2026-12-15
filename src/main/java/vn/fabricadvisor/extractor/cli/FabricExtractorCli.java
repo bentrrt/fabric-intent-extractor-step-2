@@ -1,0 +1,271 @@
+package vn.fabricadvisor.extractor.cli;
+
+import com.fasterxml.jackson.core.StreamReadFeature;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import vn.fabricadvisor.extractor.Resources;
+import vn.fabricadvisor.extractor.ai.LanguageModel;
+import vn.fabricadvisor.extractor.ai.LlamaCppLanguageModel;
+import vn.fabricadvisor.extractor.catalog.KeywordCatalog;
+import vn.fabricadvisor.extractor.dataset.GoldenCase;
+import vn.fabricadvisor.extractor.dataset.GoldenEvaluator;
+import vn.fabricadvisor.extractor.dataset.MappingReview;
+import vn.fabricadvisor.extractor.service.ExtractionOutcome;
+import vn.fabricadvisor.extractor.service.IntentExtractor;
+import vn.fabricadvisor.extractor.service.JsonlMappingLog;
+import vn.fabricadvisor.extractor.search.FabricCsv;
+import vn.fabricadvisor.extractor.search.FabricSearch;
+import vn.fabricadvisor.extractor.search.SearchResult;
+import vn.fabricadvisor.extractor.search.SqliteFabricStore;
+import vn.fabricadvisor.extractor.service.MappingListener;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+
+/**
+  * Runs layer 1 from the command line.
+ * <ul>
+  *   <li>no arguments: enter one sentence, print the result</li>
+  *   <li>{@code --demo}: sample data, no AI call</li>
+  *   <li>{@code --eval [file]}: run the golden set (sentences with expected answers) through llama-server and print accuracy</li>
+  *   <li>{@code --review [file]}: summarize the pending-phrases file to extend the dictionary</li>
+ *   <li>{@code --search [--demo]}: stage 1, then rank the demo fabrics and print the points table</li>
+ * </ul>
+ */
+public final class FabricExtractorCli {
+    /** Default file name where phrases the AI had to translate or could not translate are written. "off" disables writing. */
+    static final String DEFAULT_MAPPING_LOG = "pending-mappings.jsonl";
+    private static final String GOLDEN_SET = "/eval/golden-set.jsonl";
+    private static final String USAGE = "Chạy không có đối số để nhập câu. Hoặc dùng --demo (dữ liệu mẫu), "
+            + "--eval [file] (đo độ chính xác), --review [file] (xem lại cụm chờ duyệt) "
+            + "hoặc --search [--demo] (xếp hạng vải mẫu theo yêu cầu).";
+    private static final String DEMO_QUERY =
+            "Mình muốn mua vải để may áo đi làm mùa hè, mặc thoáng mát, giá dưới 200 nghìn.";
+
+    private FabricExtractorCli() {
+    }
+
+    /** Things every mode needs. */
+    private record Context(ObjectMapper mapper, InputStream input, PrintStream output, PrintStream diagnostics,
+                           Map<String, String> environment) {
+    }
+
+    @FunctionalInterface
+    private interface Mode {
+        int run(Context context, String[] args) throws IOException, InterruptedException, SQLException;
+    }
+
+    public static void main(String[] args) {
+        // Force UTF-8 so Vietnamese text is not garbled on Windows or on a terminal whose default is not UTF-8.
+        var out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
+        var err = new PrintStream(System.err, true, StandardCharsets.UTF_8);
+        int status = run(args, System.in, out, err, System.getenv());
+        if (status != 0) {
+            System.exit(status);
+        }
+    }
+
+    static int run(String[] args, InputStream input, PrintStream output, PrintStream diagnostics,
+                   Map<String, String> environment) {
+        var mapper = JsonMapper.builder()
+                .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                .build();
+        var context = new Context(mapper, input, output, diagnostics, environment);
+
+        Mode mode;
+        if (args.length == 0) {
+            mode = FabricExtractorCli::extractOneSentence;
+        } else if (args[0].equals("--demo") && args.length == 1) {
+            mode = FabricExtractorCli::demo;
+        } else if (args[0].equals("--eval") && args.length <= 2) {
+            mode = FabricExtractorCli::evaluate;
+        } else if (args[0].equals("--review") && args.length <= 2) {
+            mode = FabricExtractorCli::review;
+        } else if (args[0].equals("--search") && (args.length == 1 || args.length == 2 && args[1].equals("--demo"))) {
+            mode = FabricExtractorCli::search;
+        } else {
+            diagnostics.println(USAGE);
+            return 2;
+        }
+
+        try {
+            return mode.run(context, args);
+        } catch (IllegalArgumentException error) {
+            diagnostics.println(error.getMessage());
+            return 2;
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            diagnostics.println("Quá trình trích xuất đã bị gián đoạn.");
+            return 1;
+        } catch (IOException error) {
+            diagnostics.println(error.getMessage());
+            return 1;
+        } catch (SQLException error) {
+            diagnostics.println("Database error: " + error.getMessage());
+            return 1;
+        } catch (RuntimeException error) {
+            diagnostics.println("Lỗi không mong đợi: " + error);
+            return 1;
+        }
+    }
+
+    private static int extractOneSentence(Context context, String[] args) throws IOException, InterruptedException {
+        return print(context, askLlama(context));
+    }
+
+    /** Demo mode: no AI call and no real data written. */
+    private static int demo(Context context, String[] args) throws IOException, InterruptedException {
+        return print(context, demoOutcome(context));
+    }
+
+    private static ExtractionOutcome askLlama(Context context) throws IOException, InterruptedException {
+        context.diagnostics().println("Nhập yêu cầu về vải rồi nhấn Enter:");
+        String query = readQuery(new BufferedReader(new InputStreamReader(context.input(), StandardCharsets.UTF_8)));
+        var extractor = new IntentExtractor(context.mapper(), llamaModel(context), mappingLog(context));
+        return extractor.extractOutcome(query);
+    }
+
+    private static ExtractionOutcome demoOutcome(Context context) throws IOException, InterruptedException {
+        context.diagnostics().println("Chế độ mẫu, không gọi AI. Câu mẫu: " + DEMO_QUERY);
+        LanguageModel model = (instructions, userInput, schema) -> demoResponse();
+        return new IntentExtractor(context.mapper(), model).extractOutcome(DEMO_QUERY);
+    }
+
+    /**
+     * Stage 1, then stage 2 on the demo fabrics. Stdout is one JSON object with the stage 1 envelope and the ranked table;
+     * stderr gets the same table as plain text. Stage 2 runs only when stage 1 answered {@code ok}.
+     */
+    private static int search(Context context, String[] args)
+            throws IOException, InterruptedException, SQLException {
+        boolean demo = args.length == 2;
+        ExtractionOutcome outcome = demo ? demoOutcome(context) : askLlama(context);
+
+        ObjectNode output = context.mapper().createObjectNode();
+        output.set("extraction", outcome.toEnvelope(context.mapper()));
+        SearchResult found = null;
+        if (outcome.status() == ExtractionOutcome.Status.OK) {
+            try (var store = demoStore(context)) {
+                found = new FabricSearch(store).search(outcome.result());
+            }
+        }
+        output.set("search", found == null ? context.mapper().nullNode() : found.toJson(context.mapper()));
+        context.output().println(context.mapper().writerWithDefaultPrettyPrinter().writeValueAsString(output));
+        if (found != null) {
+            context.diagnostics().print(found.format());
+        }
+        return outcome.status() == ExtractionOutcome.Status.FAILED ? 1 : 0;
+    }
+
+    private static SqliteFabricStore demoStore(Context context) throws IOException, SQLException {
+        KeywordCatalog catalog;
+        try (InputStream keywords = Resources.open("/catalog/fabric-keywords.json")) {
+            catalog = new KeywordCatalog(context.mapper(), keywords);
+        }
+        try (InputStream fabrics = Resources.open("/search/fabrics.csv")) {
+            return new SqliteFabricStore(FabricCsv.read(fabrics, catalog));
+        }
+    }
+
+    private static int print(Context context, ExtractionOutcome outcome) throws IOException {
+        context.output().println(context.mapper().writerWithDefaultPrettyPrinter()
+                .writeValueAsString(outcome.toEnvelope(context.mapper())));
+        // Needing clarification or being out of scope are valid results. Only FAILED is an error.
+        return outcome.status() == ExtractionOutcome.Status.FAILED ? 1 : 0;
+    }
+
+    /** Exit code 1 when any sentence mismatches, so it can be used in an automated check. */
+    private static int evaluate(Context context, String[] args) throws IOException, InterruptedException {
+        List<GoldenCase> cases;
+        try (InputStream file = args.length == 2 ? Files.newInputStream(Path.of(args[1])) : Resources.open(GOLDEN_SET)) {
+            cases = GoldenCase.read(context.mapper(), file);
+        }
+        context.diagnostics().println("Chạy " + cases.size() + " câu mẫu qua llama-server...");
+        // Do not write pending phrases: the golden set is our own data, not customer sentences.
+        var extractor = new IntentExtractor(context.mapper(), llamaModel(context));
+        var report = new GoldenEvaluator(extractor, context.diagnostics()::println).run(cases);
+        context.output().print(report.format());
+        return report.allPassed() ? 0 : 1;
+    }
+
+    private static int review(Context context, String[] args) throws IOException {
+        Path file = Path.of(args.length == 2 ? args[1]
+                : context.environment().getOrDefault("MAPPING_LOG", DEFAULT_MAPPING_LOG));
+        if (!Files.exists(file)) {
+            throw new IOException("Chưa có file " + file + ". File này được tạo khi AI dịch cụm lạ.");
+        }
+        KeywordCatalog catalog;
+        try (InputStream keywords = Resources.open("/catalog/fabric-keywords.json")) {
+            catalog = new KeywordCatalog(context.mapper(), keywords);
+        }
+        try (InputStream lines = Files.newInputStream(file)) {
+            context.output().print(new MappingReview(context.mapper(), catalog).review(lines));
+        }
+        return 0;
+    }
+
+    private static LanguageModel llamaModel(Context context) {
+        var environment = context.environment();
+        return new LlamaCppLanguageModel(context.mapper(),
+                environment.getOrDefault("LLAMA_BASE_URL", LlamaCppLanguageModel.DEFAULT_BASE_URL),
+                environment.get("LLAMA_MODEL"), environment.get("LLAMA_API_KEY"),
+                requestTimeout(environment));
+    }
+
+    /** Default matches the original 3-minute limit. Set LLAMA_TIMEOUT_SECONDS for a slow CPU-only model. */
+    private static Duration requestTimeout(Map<String, String> environment) {
+        String raw = environment.get("LLAMA_TIMEOUT_SECONDS");
+        if (raw == null || raw.isBlank()) {
+            return Duration.ofMinutes(3);
+        }
+        try {
+            long seconds = Long.parseLong(raw.strip());
+            if (seconds <= 0) {
+                throw new NumberFormatException();
+            }
+            return Duration.ofSeconds(seconds);
+        } catch (NumberFormatException error) {
+            throw new IllegalArgumentException("LLAMA_TIMEOUT_SECONDS phải là số giây dương.");
+        }
+    }
+
+    private static MappingListener mappingLog(Context context) {
+        String file = context.environment().getOrDefault("MAPPING_LOG", DEFAULT_MAPPING_LOG);
+        return file.isBlank() || file.equalsIgnoreCase("off")
+                ? MappingListener.NONE : new JsonlMappingLog(context.mapper(), Path.of(file));
+    }
+
+    /** Reads the first line, plus any lines already available when the customer pastes several lines or pipes data in. */
+    private static String readQuery(BufferedReader reader) throws IOException {
+        String first = reader.readLine();
+        if (first == null) {
+            return null;
+        }
+        var query = new StringBuilder(first);
+        while (reader.ready()) {
+            String line = reader.readLine();
+            if (line == null) {
+                break;
+            }
+            query.append('\n').append(line);
+        }
+        return query.toString();
+    }
+
+    private static String demoResponse() throws IOException {
+        return Resources.text("/demo/draft-result.json");
+    }
+}
