@@ -3,6 +3,7 @@ package vn.fabricadvisor.extractor.search;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -10,6 +11,18 @@ import java.util.List;
  * {@code unsupported_advice_type} (only find_fabric is ranked so far).
  */
 public record SearchResult(String status, List<Match> matches, SearchRequest request, List<String> notes) {
+    /** Default input size for Stage 3 analysis. */
+    public static final int ANALYSIS_LIMIT = 5;
+
+    /** Returns a copy limited to the top {@code limit} matches, preserving rank order. */
+    public SearchResult limitedTo(int limit) {
+        if (matches.size() <= limit) {
+            return this;
+        }
+        var trimmedNotes = new ArrayList<>(notes);
+        trimmedNotes.add("Showing top " + limit + " of " + matches.size() + " matches.");
+        return new SearchResult(status, List.copyOf(matches.subList(0, limit)), request, List.copyOf(trimmedNotes));
+    }
 
     public ObjectNode toJson(ObjectMapper mapper) {
         ObjectNode json = mapper.createObjectNode();

@@ -22,6 +22,7 @@ public final class FabricSearch {
                     List.of("Only find_fabric is ranked so far; got " + advice + "."));
         }
         List<Match> matches = FabricRanker.rank(request, store.candidates(request));
-        return new SearchResult(matches.isEmpty() ? "no_match" : "ok", matches, request, request.notes());
+        return new SearchResult(matches.isEmpty() ? "no_match" : "ok", matches, request, request.notes())
+                .limitedTo(SearchResult.ANALYSIS_LIMIT);
     }
 }

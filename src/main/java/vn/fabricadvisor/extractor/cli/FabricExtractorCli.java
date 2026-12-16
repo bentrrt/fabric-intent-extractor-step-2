@@ -15,6 +15,7 @@ import vn.fabricadvisor.extractor.dataset.MappingReview;
 import vn.fabricadvisor.extractor.service.ExtractionOutcome;
 import vn.fabricadvisor.extractor.service.IntentExtractor;
 import vn.fabricadvisor.extractor.service.JsonlMappingLog;
+import vn.fabricadvisor.extractor.service.RankingAnalyzer;
 import vn.fabricadvisor.extractor.search.FabricCsv;
 import vn.fabricadvisor.extractor.search.FabricSearch;
 import vn.fabricadvisor.extractor.search.SearchResult;
@@ -41,7 +42,8 @@ import java.util.Map;
   *   <li>{@code --demo}: sample data, no AI call</li>
   *   <li>{@code --eval [file]}: run the golden set (sentences with expected answers) through llama-server and print accuracy</li>
   *   <li>{@code --review [file]}: summarize the pending-phrases file to extend the dictionary</li>
- *   <li>{@code --search [--demo]}: stage 1, then rank the demo fabrics and print the points table</li>
+ *   <li>{@code --search [--demo] [--analyze]}: stage 1, then rank the demo fabrics and print the points table;
+ *       {@code --analyze} adds a model-written paragraph from the top 5 only</li>
  * </ul>
  */
 public final class FabricExtractorCli {
@@ -50,7 +52,7 @@ public final class FabricExtractorCli {
     private static final String GOLDEN_SET = "/eval/golden-set.jsonl";
     private static final String USAGE = "Chạy không có đối số để nhập câu. Hoặc dùng --demo (dữ liệu mẫu), "
             + "--eval [file] (đo độ chính xác), --review [file] (xem lại cụm chờ duyệt) "
-            + "hoặc --search [--demo] (xếp hạng vải mẫu theo yêu cầu).";
+            + "hoặc --search [--demo] [--analyze] (xếp hạng vải mẫu; --analyze thêm phân tích AI từ top 5).";
     private static final String DEMO_QUERY =
             "Mình muốn mua vải để may áo đi làm mùa hè, mặc thoáng mát, giá dưới 200 nghìn.";
 
@@ -95,7 +97,7 @@ public final class FabricExtractorCli {
             mode = FabricExtractorCli::evaluate;
         } else if (args[0].equals("--review") && args.length <= 2) {
             mode = FabricExtractorCli::review;
-        } else if (args[0].equals("--search") && (args.length == 1 || args.length == 2 && args[1].equals("--demo"))) {
+        } else if (args[0].equals("--search") && searchOptions(args) != null) {
             mode = FabricExtractorCli::search;
         } else {
             diagnostics.println(USAGE);
@@ -132,11 +134,37 @@ public final class FabricExtractorCli {
         return print(context, demoOutcome(context));
     }
 
-    private static ExtractionOutcome askLlama(Context context) throws IOException, InterruptedException {
+    private record SearchOptions(boolean demo, boolean analyze) {
+    }
+
+    private static SearchOptions searchOptions(String[] args) {
+        boolean demo = false;
+        boolean analyze = false;
+        for (int i = 1; i < args.length; i++) {
+            if ("--demo".equals(args[i]) && !demo) {
+                demo = true;
+            } else if ("--analyze".equals(args[i]) && !analyze) {
+                analyze = true;
+            } else {
+                return null;
+            }
+        }
+        return new SearchOptions(demo, analyze);
+    }
+
+    private static String readQueryFromConsole(Context context) throws IOException {
         context.diagnostics().println("Nhập yêu cầu về vải rồi nhấn Enter:");
-        String query = readQuery(new BufferedReader(new InputStreamReader(context.input(), StandardCharsets.UTF_8)));
+        return readQuery(new BufferedReader(new InputStreamReader(context.input(), StandardCharsets.UTF_8)));
+    }
+
+    private static ExtractionOutcome extractSentence(Context context, String query)
+            throws IOException, InterruptedException {
         var extractor = new IntentExtractor(context.mapper(), llamaModel(context), mappingLog(context));
         return extractor.extractOutcome(query);
+    }
+
+    private static ExtractionOutcome askLlama(Context context) throws IOException, InterruptedException {
+        return extractSentence(context, readQueryFromConsole(context));
     }
 
     private static ExtractionOutcome demoOutcome(Context context) throws IOException, InterruptedException {
@@ -148,26 +176,60 @@ public final class FabricExtractorCli {
     /**
      * Stage 1, then stage 2 on the demo fabrics. Stdout is one JSON object with the stage 1 envelope and the ranked table;
      * stderr gets the same table as plain text. Stage 2 runs only when stage 1 answered {@code ok}.
+     * With {@code --analyze}, stage 3 adds a paragraph generated from the top 5 matches only.
      */
     private static int search(Context context, String[] args)
             throws IOException, InterruptedException, SQLException {
-        boolean demo = args.length == 2;
-        ExtractionOutcome outcome = demo ? demoOutcome(context) : askLlama(context);
+        SearchOptions options = searchOptions(args);
+        String query;
+        ExtractionOutcome outcome;
+        if (options.demo()) {
+            outcome = demoOutcome(context);
+            query = DEMO_QUERY;
+        } else {
+            query = readQueryFromConsole(context);
+            outcome = extractSentence(context, query);
+        }
 
-        ObjectNode output = context.mapper().createObjectNode();
-        output.set("extraction", outcome.toEnvelope(context.mapper()));
         SearchResult found = null;
         if (outcome.status() == ExtractionOutcome.Status.OK) {
             try (var store = demoStore(context)) {
                 found = new FabricSearch(store).search(outcome.result());
             }
         }
-        output.set("search", found == null ? context.mapper().nullNode() : found.toJson(context.mapper()));
-        context.output().println(context.mapper().writerWithDefaultPrettyPrinter().writeValueAsString(output));
         if (found != null) {
             context.diagnostics().print(found.format());
         }
+
+        String analysis = null;
+        if (options.analyze() && found != null) {
+            context.diagnostics().println("Đang tạo phân tích từ top 5...");
+            LanguageModel analysisModel = options.demo() ? demoAnalysisModel() : llamaModel(context);
+            analysis = new RankingAnalyzer(context.mapper(), analysisModel).analyze(found, query);
+        }
+
+        ObjectNode output = context.mapper().createObjectNode();
+        output.set("extraction", outcome.toEnvelope(context.mapper()));
+        output.set("search", found == null ? context.mapper().nullNode() : found.toJson(context.mapper()));
+        if (options.analyze()) {
+            if (analysis == null) {
+                output.putNull("analysis");
+            } else {
+                output.put("analysis", analysis);
+            }
+        }
+        context.output().println(context.mapper().writerWithDefaultPrettyPrinter().writeValueAsString(output));
+        if (analysis != null) {
+            context.diagnostics().println(analysis);
+        }
         return outcome.status() == ExtractionOutcome.Status.FAILED ? 1 : 0;
+    }
+
+    /** Offline stand-in for --demo --analyze: demo mode never calls a model. */
+    private static LanguageModel demoAnalysisModel() {
+        return (instructions, userInput, schema) ->
+                "Đây là phân tích mẫu cho chế độ demo (không gọi AI). "
+                        + "Hãy xem bảng xếp hạng phía trên để so sánh giá và các tiêu chí còn thiếu.";
     }
 
     private static SqliteFabricStore demoStore(Context context) throws IOException, SQLException {

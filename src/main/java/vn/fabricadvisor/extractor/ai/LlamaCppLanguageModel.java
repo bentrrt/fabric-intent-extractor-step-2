@@ -66,12 +66,14 @@ public final class LlamaCppLanguageModel implements LanguageModel {
         requestBody.put("stream", false);
         requestBody.put("max_tokens", MAX_OUTPUT_TOKENS);
         requestBody.put("temperature", 0.0);
-        requestBody.putObject("response_format")
-                .put("type", "json_schema")
-                .putObject("json_schema")
-                .put("name", "fabric_extraction")
-                .put("strict", true)
-                .set("schema", SchemaRefs.inline(outputSchema));
+        if (outputSchema != null) {
+            requestBody.putObject("response_format")
+                    .put("type", "json_schema")
+                    .putObject("json_schema")
+                    .put("name", "fabric_extraction")
+                    .put("strict", true)
+                    .set("schema", SchemaRefs.inline(outputSchema));
+        }
 
         var messages = requestBody.putArray("messages");
         messages.addObject().put("role", "system").put("content", instructions);

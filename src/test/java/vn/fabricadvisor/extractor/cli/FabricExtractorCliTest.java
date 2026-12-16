@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FabricExtractorCliTest {
@@ -138,5 +139,38 @@ class FabricExtractorCliTest {
         var missing = run("", Map.of("MAPPING_LOG", file.toString()), "--review");
         assertEquals(1, missing.status());
         assertTrue(missing.err().contains("Chưa có file"));
+    }
+
+    @Test
+    void searchDemoAnalyzePrintsTopFiveAndAnalysisWithoutAModel() throws Exception {
+        var result = run("", Map.of("LLAMA_BASE_URL", "http://127.0.0.1:1"),
+                "--search", "--demo", "--analyze");
+
+        assertEquals(0, result.status(), result.err());
+        var json = new ObjectMapper().readTree(result.out());
+        assertEquals("ok", json.at("/search/status").asText());
+        assertEquals(5, json.at("/search/matches").size());
+        assertTrue(json.at("/search/notes").toString().contains("Showing top 5 of"), result.out());
+        assertFalse(json.path("analysis").asText().isBlank());
+        assertTrue(result.err().contains("#5 "), result.err());
+        assertFalse(result.err().contains("#6 "), result.err());
+        assertTrue(result.err().contains(json.path("analysis").asText()), result.err());
+    }
+
+    @Test
+    void searchDemoWithoutAnalyzeKeepsTheOldJsonShape() throws Exception {
+        var result = run("", Map.of("LLAMA_BASE_URL", "http://127.0.0.1:1"), "--search", "--demo");
+
+        assertEquals(0, result.status(), result.err());
+        var json = new ObjectMapper().readTree(result.out());
+        assertEquals(5, json.at("/search/matches").size());
+        assertFalse(json.has("analysis"), result.out());
+    }
+
+    @Test
+    void searchRejectsUnknownOrRepeatedFlags() throws Exception {
+        assertEquals(2, run("", Map.of(), "--search", "--bogus").status());
+        assertEquals(2, run("", Map.of(), "--search", "--demo", "--analyze", "--extra").status());
+        assertEquals(2, run("", Map.of(), "--search", "--demo", "--demo").status());
     }
 }

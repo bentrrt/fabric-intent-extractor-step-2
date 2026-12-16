@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -41,11 +42,16 @@ class LlamaCppLanguageModelTest {
 
     private String call(Reply reply, String apiKey, AtomicReference<String> requestBody,
                         AtomicReference<String> auth) throws Exception {
+        return call(reply, apiKey, requestBody, auth, schema);
+    }
+
+    private String call(Reply reply, String apiKey, AtomicReference<String> requestBody,
+                        AtomicReference<String> auth, JsonNode outputSchema) throws Exception {
         var server = server(reply, requestBody, auth);
         try {
             var model = new LlamaCppLanguageModel(mapper, "http://127.0.0.1:" + server.getAddress().getPort(),
                     "demo", apiKey);
-            return model.complete("hướng dẫn", "câu hỏi", schema);
+            return model.complete("hướng dẫn", "câu hỏi", outputSchema);
         } finally {
             server.stop(0);
         }
@@ -80,6 +86,18 @@ class LlamaCppLanguageModelTest {
         call(new Reply(200, completion("stop", "{}")), null, new AtomicReference<>(), auth);
 
         assertEquals(null, auth.get());
+    }
+
+    @Test
+    void omitsTheResponseFormatWhenAskingForPlainText() throws Exception {
+        var body = new AtomicReference<String>();
+
+        String content = call(new Reply(200, completion("stop", "Phân tích ngắn.")),
+                null, body, new AtomicReference<>(), null);
+
+        assertEquals("Phân tích ngắn.", content);
+        JsonNode sent = mapper.readTree(body.get());
+        assertFalse(sent.has("response_format"), sent.toString());
     }
 
     @Test

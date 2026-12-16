@@ -4,7 +4,7 @@
 
 A console Java application that extracts fabric-advice requests written in Vietnamese. It is stage 1 of the fabric-advice pipeline. The output is an envelope with `status`, `result` and `message`. `result` holds `intent`, `preferences`, `constraints` and `unmapped_terms` for the query stage to use.
 
-Stage 2 (matching and ranking the fabrics in the database) is described in [Stage 2: ranking fabrics](#stage-2-ranking-fabrics).
+Stage 2 (matching and ranking the fabrics in the database) is described in [Stage 2: ranking fabrics](#stage-2-ranking-fabrics). Stage 3 (AI analysis of the top 5) is described in [Stage 3: analysis from top 5](#stage-3-analysis-from-top-5).
 
 ## Run in Bash on Linux or WSL
 
@@ -31,7 +31,7 @@ In the first Bash tab, run `llama-server` from the folder that contains the bina
 
 ```bash
 ./llama-server -hf bartowski/Llama-3.2-3B-Instruct-GGUF:Q4_K_M \
-  --host 127.0.0.1 --port 8080 --ctx-size 8192 --parallel 1 --no-jinja
+  --host 127.0.0.1 --port 8080 --ctx-size 8192 --parallel 1
 ```
 
 Keep this tab open. `--ctx-size 8192` fits the prompt, the schema and one repair retry. On first start the server may download the model from Hugging Face. If you start the server with `--api-key`, set the `LLAMA_API_KEY` environment variable for the program.
@@ -61,6 +61,7 @@ The Java packages are under `src/main/java/vn/fabricadvisor/extractor`.
 | `service/IntentExtractor.java` | Orchestration: asks the model to list phrases, translates phrases to ids, assembles and validates the result, retries the model once on error. |
 | `dataset/` | `GoldenEvaluator` scores the golden set (`--eval`); `MappingReview` reviews pending phrases (`--review`). |
 | `ai/SchemaRefs.java` | Replaces `$ref` with the referenced content before the schema is sent to llama.cpp. |
+| `service/RankingAnalyzer.java` | Stage 3: sends only the top 5 ranked matches to the model and returns a Vietnamese analysis paragraph; fixed messages (no model call) for `no_match` and `unsupported_advice_type`. |
 | `service/ResultAssembler.java` | Places each id into the right result field by group and role. |
 | `service/ResultRules.java` | Validation and auto-fix rules (negation, duplicates, sewing-request intent, shape per advice type). |
 | `service/DraftSchema.java` | Step 1 schema: the `mentions` list (verbatim phrase, group, role) plus the price fields. |
@@ -79,6 +80,7 @@ The Java packages are under `src/main/java/vn/fabricadvisor/extractor`.
 | `src/main/resources/catalog/keyword-descriptions.json` | English description plus Vietnamese examples for each id. Add a description here when you add an id to the catalog. |
 | `src/main/resources/prompts/extract-intent.txt` | Step 1 prompt (list phrases), with Vietnamese examples. |
 | `src/main/resources/prompts/translate-phrase.txt` | Step 2 prompt (translate unfamiliar phrases, each to one id or `none`). |
+| `src/main/resources/prompts/analyze-ranking.txt` | Stage 3 prompt (plain-text Vietnamese analysis from the top 5 only). |
 | `src/main/resources/schema/extraction-result.schema.json` | The JSON output contract. |
 
 ## How uncommon wording is handled
@@ -123,11 +125,12 @@ Prompt size is checked by `PromptBudgetTest`: the worst case (a 4000-character s
 ## Stage 2: ranking fabrics
 
 ```bash
-mvn -q compile exec:java -Dexec.args="--search --demo"   # sample sentence, no model needed
-mvn -q compile exec:java -Dexec.args=--search            # your own sentence, needs llama-server
+mvn -q compile exec:java -Dexec.args="--search --demo"           # sample sentence, no model needed
+mvn -q compile exec:java -Dexec.args=--search                    # your own sentence, needs llama-server
+mvn -q compile exec:java -Dexec.args="--search --analyze"       # plus Stage 3 analysis, needs llama-server
 ```
 
-`--search` runs stage 1, then (only when stage 1 says `ok` and the advice type is `find_fabric`) ranks the demo fabrics. Stdout is one JSON object with `extraction` (the stage 1 envelope) and `search`; stderr gets the same table as plain text.
+`--search` runs stage 1, then (only when stage 1 says `ok` and the advice type is `find_fabric`) ranks the demo fabrics. Stage 2 returns at most the top 5 matches; when more matched, `notes` says `Showing top 5 of N matches.` Stdout is one JSON object with `extraction` (the stage 1 envelope) and `search`; stderr gets the same table as plain text.
 
 **Database.** Two tables in an in-memory SQLite database, loaded from `search/fabrics.csv` at startup: `fabric(id, name, price_per_meter)` and `fabric_tag(fabric_id, grp, tag)`. Every property of a fabric is one tag row, and `grp`/`tag` are the catalog group and id, the same ids the model translates phrases into. The loader rejects any tag that is not a catalog id, with the line number, so the database and the model always speak the same vocabulary. To add a fabric, add a line to the CSV; to add a tag, add the id to the catalog first.
 
@@ -157,6 +160,15 @@ A missing required tag does not remove the fabric; it only costs 10 points, so t
 `status` is `ok`, `no_match` (the filters removed every fabric) or `unsupported_advice_type`. For now only `find_fabric` is ranked; `ask_fabric_details` and `compare_fabrics` come next. `applied_filters` lists what the database removed fabrics by; it is not part of any fabric's rows.
 
 The demo data and the weights are my assumptions, meant to be reviewed and changed.
+
+## Stage 3: analysis from top 5
+
+```bash
+mvn -q compile exec:java -Dexec.args="--search --analyze"        # needs llama-server
+mvn -q compile exec:java -Dexec.args="--search --demo --analyze" # offline demo analysis (no model call)
+```
+
+`RankingAnalyzer` receives the Stage 2 result bounded to 5 matches. It sends the customer sentence plus the top-5 search JSON to the model with a plain-text request (no JSON schema) and expects one short Vietnamese paragraph grounded only in those rows. It returns fixed messages without calling the model for `no_match` and `unsupported_advice_type`. With `--analyze`, stdout adds `analysis` alongside `extraction` and `search`; stderr prints the analysis after the table.
 
 ## Reading the JSON when connecting to SQLite
 

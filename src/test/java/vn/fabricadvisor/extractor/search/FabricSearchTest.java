@@ -7,6 +7,7 @@ import java.sql.SQLException;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FabricSearchTest {
@@ -24,6 +25,7 @@ class FabricSearchTest {
         var json = result.toJson(SearchTestData.MAPPER);
 
         assertEquals("ok", json.path("status").asText());
+        assertEquals(5, json.path("matches").size());
         var first = json.path("matches").get(0);
         assertEquals(1, first.path("rank").asInt());
         assertEquals(13.0, first.path("total_points").asDouble());
@@ -31,6 +33,9 @@ class FabricSearchTest {
         assertTrue(first.path("rows").get(0).path("matched").asBoolean());
         assertEquals("itchy", json.at("/applied_filters/excluded/0/tag").asText());
         assertTrue(result.format().contains("#1 "), result.format());
+        assertTrue(result.format().contains("#5 "), result.format());
+        assertFalse(result.format().contains("#6 "), result.format());
+        assertTrue(result.notes().stream().anyMatch(note -> note.startsWith("Showing top 5 of ")));
     }
 
     @Test

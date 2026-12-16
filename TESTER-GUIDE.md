@@ -9,7 +9,7 @@ Goal: run stage 1 (intent extraction) on your machine, try real sentences, and s
 ## 2. Start the model (terminal 1, leave it running)
 ```bash
 ./llama-server -hf bartowski/Llama-3.2-3B-Instruct-GGUF:Q4_K_M \
-  --host 127.0.0.1 --port 8080 --ctx-size 8192 --parallel 1 --no-jinja
+  --host 127.0.0.1 --port 8080 --ctx-size 8192 --parallel 1
 ```
 Check: `curl -fsS http://127.0.0.1:8080/health` must return `ok`.
 If you keep port 8080 you need no environment variables. Otherwise set `LLAMA_BASE_URL=http://host:port`.
@@ -24,6 +24,7 @@ If you keep port 8080 you need no environment variables. Otherwise set `LLAMA_BA
 | Review phrases the model had to guess | `mvn -q compile exec:java -Dexec.args=--review` |
 | Stage 2 sample: rank demo fabrics (no model needed) | `mvn -q compile exec:java -Dexec.args="--search --demo"` |
 | Stage 2 with your own sentence | `mvn -q compile exec:java -Dexec.args=--search` |
+| Stage 3 sample: top 5 + AI analysis (real model) | `mvn -q compile exec:java -Dexec.args="--search --analyze"` |
 
 Suggested order: `mvn clean test` → `--demo` → `--eval` → your own sentences → `--review`.
 
@@ -40,6 +41,8 @@ The output is JSON. Look at `status` first:
 `mappings` shows which id each phrase of the sentence was translated to, and from where: `alias` (catalog, reliable), `model` (model guess, needs review), `none` (could not translate). `unmapped_terms` lists the phrases that could not be translated.
 
 `--eval` prints the number of passing cases, per-field accuracy and the failing cases. It exits with code 1 if any case fails. Cases marked "offline" run without a model.
+
+`--search --analyze` prints the Stage 2 top-5 table, then a Vietnamese analysis paragraph generated from that top 5 only. The analysis must not mention fabrics, prices, tags or scores outside the table. It takes one extra model call, so on CPU wait longer or set `LLAMA_TIMEOUT_SECONDS=1200`.
 
 ## 5. Sentences to try
 - Standard: "Tìm vải may áo sơ mi, chỉ lấy cotton, không lấy polyester, giá không quá 270k/m."
@@ -62,7 +65,7 @@ The output is JSON. Look at `status` first:
 | `Connection refused` | llama-server is not running, or the port / `LLAMA_BASE_URL` is wrong. |
 | `/health` returns `loading model` | Wait for the model to finish loading, then run again. |
 | First sentence is very slow | The model is being loaded into memory; later sentences are faster. |
-| `status: failed` every time | Report it as in section 6. Check the server was started with the exact command above (`--no-jinja`, `--ctx-size 8192`). |
+| `status: failed` every time | Report it as in section 6. Check the server was started with the exact command above (`--ctx-size 8192`; newer llama.cpp keeps Jinja off by default, older builds need `--no-jinja`). |
 | `Thiếu tài nguyên ứng dụng` (missing application resource) | Run from the project folder and use `compile` before `exec:java`. |
 | You do not want phrase logging | Set `MAPPING_LOG=off`. |
 | `mvn` cannot download dependencies | The first run needs internet access. |
