@@ -9,10 +9,10 @@ Output rules:
 - Explain why the top fabric fits (its points and missing tags). If facts.score_ties is not empty, explain the tie using facts.score_ties.cheapest.
 - Mention each cheaper alternative from facts.cheaper_alternatives with what it misses.
 - When facts.trimmed is true, end by saying exactly the numbers in facts.shown_matches and facts.total_matches (for example "Đây là top X trong tổng số Y kết quả phù hợp.", taking X and Y only from the data, never from this example).
-- Keep prices in Vietnamese format with "đồng/m" (for example 80.000 đồng/m). Translate tag ids naturally using the customer sentence: summer = mùa hè, breathable = thoáng mát, top = may áo, office = đi làm, shirt = áo sơ mi.
+- Keep prices in Vietnamese format with "đồng/m" (for example 80.000 đồng/m). Values in missing are already natural Vietnamese labels (for example "thoáng mát", "đi làm", "mùa hè"); use them as-is.
 
 Worked example (different data):
-Data: top = {name: "Vải A", price_per_meter: 80000, total_points: 19, max_points: 19, missing: []}; score_ties = [{total_points: 19, max_points: 19, ranks: [1, 2], names: ["Vải A", "Vải B"], cheapest: "Vải A", cheapest_price_per_meter: 80000}]; another match = {rank: 2, name: "Vải B", price_per_meter: 95000, total_points: 19, max_points: 19, missing: []}; cheaper_alternatives = [{rank: 3, name: "Vải C", price_per_meter: 70000, missing: ["characteristics/breathable"]}].
+Data: top = {name: "Vải A", price_per_meter: 80000, total_points: 19, max_points: 19, missing: []}; score_ties = [{total_points: 19, max_points: 19, ranks: [1, 2], names: ["Vải A", "Vải B"], cheapest: "Vải A", cheapest_price_per_meter: 80000}]; another match = {rank: 2, name: "Vải B", price_per_meter: 95000, total_points: 19, max_points: 19, missing: []}; cheaper_alternatives = [{rank: 3, name: "Vải C", price_per_meter: 70000, missing: ["thoáng mát"]}].
 Correct answer: "Vải A là lựa chọn tốt nhất: cùng đạt 19/19 điểm với Vải B nhưng giá thấp hơn (80.000 đồng/m so với 95.000 đồng/m). Vải C rẻ hơn (70.000 đồng/m) nhưng không đạt tiêu chí thoáng mát."
 
 Return only the paragraph.

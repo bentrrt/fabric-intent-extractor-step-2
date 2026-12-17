@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -44,11 +45,21 @@ public final class RankingAnalyzer {
     private final ObjectMapper mapper;
     private final LanguageModel model;
     private final String prompt;
+    private final Consumer<String> diagnostics;
 
     public RankingAnalyzer(ObjectMapper mapper, LanguageModel model) throws IOException {
+        this(mapper, model, null);
+    }
+
+    /** {@code diagnostics} receives Stage 3 acceptance/fallback reasons; defaults to System.Logger. */
+    public RankingAnalyzer(ObjectMapper mapper, LanguageModel model, Consumer<String> diagnostics) throws IOException {
         this.mapper = mapper;
         this.model = model;
         this.prompt = Resources.text("/prompts/analyze-ranking.txt");
+        this.diagnostics = diagnostics == null
+                ? message -> System.getLogger(RankingAnalyzer.class.getName())
+                        .log(System.Logger.Level.INFO, message)
+                : diagnostics;
     }
 
     /** Returns a fixed message without calling the model when Stage 2 did not produce ranked matches. */
@@ -68,9 +79,22 @@ public final class RankingAnalyzer {
         String query = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(payload);
         String reply = model.complete(prompt, query, null);
         String text = reply == null ? "" : reply.strip();
-        if (text.isEmpty() || !pricesAreKnown(text, top) || !trimmedCountIsCorrect(text, top)) {
+        String fallbackReason = null;
+        if (text.isEmpty()) {
+            fallbackReason = "câu trả lời AI rỗng";
+        } else {
+            String unknownPrice = unknownPrice(text, top);
+            if (unknownPrice != null) {
+                fallbackReason = "giá không có trong dữ liệu: " + unknownPrice;
+            } else {
+                fallbackReason = trimmedCountError(text, top);
+            }
+        }
+        if (fallbackReason != null) {
+            diagnostics.accept("[Stage 3] dùng bản tóm tắt Java (lý do: " + fallbackReason + ").");
             return fallbackSummary(top);
         }
+        diagnostics.accept("[Stage 3] dùng câu trả lời của AI.");
         return text;
     }
 
@@ -101,7 +125,7 @@ public final class RankingAnalyzer {
             ArrayNode missing = item.putArray("missing");
             for (Match.Row row : match.rows()) {
                 if (!row.matched() && row.kind() != Match.Kind.PRICE) {
-                    missing.add(row.group() + "/" + row.tag());
+                    missing.add(tagLabel(row));
                 }
             }
         }
@@ -163,23 +187,35 @@ public final class RankingAnalyzer {
     }
 
     /** When the list was trimmed, the answer must state the exact shown/total counts from the result. */
-    private static boolean trimmedCountIsCorrect(String text, SearchResult top) {
+    private static String trimmedCountError(String text, SearchResult top) {
         int shown = top.matches().size();
         int total = totalMatches(top, shown);
         if (total <= shown) {
-            return true;
+            return null;
         }
         Matcher matcher = COUNT_SENTENCE.matcher(text);
+        Integer seenShown = null;
+        Integer seenTotal = null;
         while (matcher.find()) {
-            if (Integer.parseInt(matcher.group(1)) == shown && Integer.parseInt(matcher.group(2)) == total) {
-                return true;
+            int foundShown = Integer.parseInt(matcher.group(1));
+            int foundTotal = Integer.parseInt(matcher.group(2));
+            if (foundShown == shown && foundTotal == total) {
+                return null;
+            }
+            if (seenShown == null) {
+                seenShown = foundShown;
+                seenTotal = foundTotal;
             }
         }
-        return false;
+        if (seenShown == null) {
+            return "thiếu số kết quả hiển thị (mong đợi " + shown + " trong tổng số " + total + ")";
+        }
+        return "số kết quả hiển thị sai: thấy " + seenShown + " trong tổng số " + seenTotal
+                + ", mong đợi " + shown + " trong tổng số " + total;
     }
 
-    /** Rejects answers that mention a price not present in the top 5 or the applied price filters. */
-    private static boolean pricesAreKnown(String text, SearchResult top) {
+    /** Returns the first mentioned price not present in the top 5 or the applied price filters, or null. */
+    private static String unknownPrice(String text, SearchResult top) {
         Set<BigDecimal> allowed = new HashSet<>();
         for (Match match : top.matches()) {
             allowed.add(BigDecimal.valueOf(match.pricePerMeter()));
@@ -199,14 +235,14 @@ public final class RankingAnalyzer {
         while (matcher.find()) {
             BigDecimal value = parseMoney(matcher.group(1), matcher.group(2));
             if (value == null) {
-                return false;
+                return matcher.group(0).strip();
             }
             boolean known = allowed.stream().anyMatch(price -> price.compareTo(value) == 0);
             if (!known) {
-                return false;
+                return matcher.group(0).strip();
             }
         }
-        return true;
+        return null;
     }
 
     private static BigDecimal parseMoney(String rawNumber, String rawUnit) {
@@ -336,9 +372,12 @@ public final class RankingAnalyzer {
     private static List<String> missing(Match match) {
         return match.rows().stream()
                 .filter(row -> !row.matched() && row.kind() != Match.Kind.PRICE)
-                .map(row -> TAG_LABELS.getOrDefault(row.group() + "/" + row.tag(),
-                        row.tag().replace('_', ' ')))
+                .map(RankingAnalyzer::tagLabel)
                 .toList();
+    }
+
+    private static String tagLabel(Match.Row row) {
+        return TAG_LABELS.getOrDefault(row.group() + "/" + row.tag(), row.tag().replace('_', ' '));
     }
 
     private static String points(double value) {

@@ -197,7 +197,7 @@ mvn -q compile exec:java -Dexec.args="--search --analyze"        # needs llama-s
 mvn -q compile exec:java -Dexec.args="--search --demo --analyze" # offline demo analysis (no model call)
 ```
 
-`RankingAnalyzer` receives the Stage 2 result bounded to 5 matches. It sends the customer sentence plus the top-5 search JSON to the model with a plain-text request (no JSON schema) and expects one short Vietnamese paragraph grounded only in those rows. It returns fixed messages without calling the model for `no_match` and `unsupported_advice_type`. With `--analyze`, stdout adds `analysis` alongside `extraction` and `search`; stderr prints the analysis after the table.
+`RankingAnalyzer` receives the Stage 2 result bounded to 5 matches. It sends the customer sentence plus the top-5 fact sheet (missing tags already translated to Vietnamese labels) to the model with a plain-text request (no JSON schema) and expects one short Vietnamese paragraph grounded only in those rows. It returns fixed messages without calling the model for `no_match` and `unsupported_advice_type`. With `--analyze`, stdout adds `analysis` alongside `extraction` and `search`; stderr prints the analysis after the table. Stderr also prints `[Stage 3] dùng câu trả lời của AI.` when the model reply is accepted, or `[Stage 3] dùng bản tóm tắt Java (lý do: ...)` with the failed check (empty reply, unknown price, or wrong trimmed count) when the deterministic fallback is used.
 
 ## Reading the JSON when connecting to SQLite
 

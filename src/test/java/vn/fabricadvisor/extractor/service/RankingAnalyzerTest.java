@@ -84,12 +84,14 @@ class RankingAnalyzerTest {
             schema.set(s);
             return "  Phân tích mẫu. Đây là top 5 trong tổng số 6 kết quả phù hợp.  ";
         };
-        var analyzer = new RankingAnalyzer(mapper, model);
+        var logs = new ArrayList<String>();
+        var analyzer = new RankingAnalyzer(mapper, model, logs::add);
 
         String text = analyzer.analyze(
                 new SearchResult("ok", sixMatches(), request, List.of()), "cần vải cotton");
 
         assertEquals("Phân tích mẫu. Đây là top 5 trong tổng số 6 kết quả phù hợp.", text);
+        assertTrue(logs.stream().anyMatch(line -> line.contains("dùng câu trả lời của AI")), logs.toString());
         assertNull(schema.get());
         assertTrue(instructions.get().contains("Vietnamese"));
         assertTrue(query.get().contains("cần vải cotton"));
@@ -101,12 +103,12 @@ class RankingAnalyzerTest {
     }
 
     @Test
-    void compactFactsIncludeTiesCheaperAlternativesAndTrimmedCount() throws Exception {
+    void compactFactsIncludeNaturalLabelsTiesCheaperAlternativesAndTrimmedCount() throws Exception {
         var query = new AtomicReference<String>();
         var analyzer = new RankingAnalyzer(mapper, (i, q, s) -> {
             query.set(q);
-            return "Viscose (rayon) giá 80.000 đồng/m.";
-        });
+            return "Viscose (rayon) giá 80.000 đồng/m. Đây là top 5 trong tổng số 6 kết quả phù hợp.";
+        }, message -> { });
 
         analyzer.analyze(richResult(), "cần vải may áo đi làm mùa hè");
 
@@ -114,15 +116,17 @@ class RankingAnalyzerTest {
         assertTrue(query.get().contains("\"cheapest\" : \"Viscose (rayon)\""), query.get());
         assertTrue(query.get().contains("\"cheaper_alternatives\""), query.get());
         assertTrue(query.get().contains("Polyester chống nhăn"), query.get());
-        assertTrue(query.get().contains("characteristics/breathable"), query.get());
+        assertTrue(query.get().contains("thoáng mát"), query.get());
+        assertFalse(query.get().contains("characteristics/breathable"), query.get());
         assertTrue(query.get().contains("\"shown_matches\" : 5"), query.get());
         assertTrue(query.get().contains("\"total_matches\" : 6"), query.get());
     }
 
     @Test
-    void unknownPriceFallsBackToDeterministicSummary() throws Exception {
+    void unknownPriceFallsBackToDeterministicSummaryAndLogsReason() throws Exception {
+        var logs = new ArrayList<String>();
         var analyzer = new RankingAnalyzer(mapper, (i, q, s) ->
-                "Viscose (rayon) giá 120.000 đồng/m là lựa chọn tốt nhất.");
+                "Viscose (rayon) giá 120.000 đồng/m là lựa chọn tốt nhất.", logs::add);
 
         String text = analyzer.analyze(richResult(), "cần vải");
 
@@ -135,28 +139,50 @@ class RankingAnalyzerTest {
         assertTrue(text.contains("không đạt thoáng mát"), text);
         assertFalse(text.contains("characteristics/breathable"), text);
         assertTrue(text.contains("top 5 trong tổng số 6"), text);
+        assertTrue(logs.stream().anyMatch(line -> line.contains("dùng bản tóm tắt Java")), logs.toString());
+        assertTrue(logs.stream().anyMatch(line -> line.contains("giá không có trong dữ liệu")), logs.toString());
+        assertTrue(logs.stream().anyMatch(line -> line.contains("120.000")), logs.toString());
     }
 
     @Test
     void knownPriceAndCorrectTrimmedCountReplyIsAccepted() throws Exception {
+        var logs = new ArrayList<String>();
         String reply = "Viscose (rayon) là lựa chọn tốt nhất với giá 80.000 đồng/m. "
                 + "Đây là top 5 trong tổng số 6 kết quả phù hợp.";
-        var analyzer = new RankingAnalyzer(mapper, (i, q, s) -> reply);
+        var analyzer = new RankingAnalyzer(mapper, (i, q, s) -> reply, logs::add);
 
         String text = analyzer.analyze(richResult(), "cần vải");
 
         assertEquals(reply, text);
+        assertTrue(logs.stream().anyMatch(line -> line.contains("dùng câu trả lời của AI")), logs.toString());
     }
 
     @Test
-    void wrongTrimmedCountFallsBackToDeterministicSummary() throws Exception {
+    void wrongTrimmedCountFallsBackToDeterministicSummaryAndLogsExpectedVsActual() throws Exception {
+        var logs = new ArrayList<String>();
         var analyzer = new RankingAnalyzer(mapper, (i, q, s) ->
-                "Viscose (rayon) giá 80.000 đồng/m. Đây là top 2 trong tổng số 6 kết quả phù hợp.");
+                "Viscose (rayon) giá 80.000 đồng/m. Đây là top 2 trong tổng số 6 kết quả phù hợp.", logs::add);
 
         String text = analyzer.analyze(richResult(), "cần vải");
 
         assertTrue(text.contains("top 5 trong tổng số 6"), text);
         assertFalse(text.contains("top 2"), text);
+        assertTrue(logs.stream().anyMatch(line -> line.contains("số kết quả hiển thị sai")), logs.toString());
+        assertTrue(logs.stream().anyMatch(line -> line.contains("thấy 2 trong tổng số 6")), logs.toString());
+        assertTrue(logs.stream().anyMatch(line -> line.contains("mong đợi 5 trong tổng số 6")), logs.toString());
+    }
+
+    @Test
+    void missingTrimmedCountFallsBackAndLogsExpectedCounts() throws Exception {
+        var logs = new ArrayList<String>();
+        var analyzer = new RankingAnalyzer(mapper, (i, q, s) ->
+                "Viscose (rayon) giá 80.000 đồng/m.", logs::add);
+
+        String text = analyzer.analyze(richResult(), "cần vải");
+
+        assertTrue(text.contains("top 5 trong tổng số 6"), text);
+        assertTrue(logs.stream().anyMatch(line -> line.contains("thiếu số kết quả hiển thị")), logs.toString());
+        assertTrue(logs.stream().anyMatch(line -> line.contains("mong đợi 5 trong tổng số 6")), logs.toString());
     }
 
     @Test
@@ -176,8 +202,9 @@ class RankingAnalyzerTest {
     }
 
     @Test
-    void blankModelReplyFallsBackToAFixedSummary() throws Exception {
-        var analyzer = new RankingAnalyzer(mapper, (i, q, s) -> "   ");
+    void blankModelReplyFallsBackToAFixedSummaryAndLogsReason() throws Exception {
+        var logs = new ArrayList<String>();
+        var analyzer = new RankingAnalyzer(mapper, (i, q, s) -> "   ", logs::add);
 
         String text = analyzer.analyze(
                 new SearchResult("ok", List.of(match("f1", "Fabric 1", 80_000, 10, 10)), request, List.of()),
@@ -186,5 +213,6 @@ class RankingAnalyzerTest {
         assertFalse(text.isBlank());
         assertTrue(text.contains("Fabric 1"), text);
         assertTrue(text.contains("80.000"), text);
+        assertTrue(logs.stream().anyMatch(line -> line.contains("câu trả lời AI rỗng")), logs.toString());
     }
 }

@@ -222,7 +222,8 @@ public final class FabricExtractorCli {
         if (options.analyze() && found != null) {
             context.diagnostics().println("Đang tạo phân tích từ top 5...");
             LanguageModel analysisModel = options.demo() ? demoAnalysisModel() : languageModel(context);
-            analysis = new RankingAnalyzer(context.mapper(), analysisModel).analyze(found, query);
+            analysis = new RankingAnalyzer(context.mapper(), analysisModel,
+                    context.diagnostics()::println).analyze(found, query);
         }
 
         ObjectNode output = context.mapper().createObjectNode();

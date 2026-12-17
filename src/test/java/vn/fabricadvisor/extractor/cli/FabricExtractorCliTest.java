@@ -155,6 +155,7 @@ class FabricExtractorCliTest {
         assertTrue(result.err().contains("#5 "), result.err());
         assertFalse(result.err().contains("#6 "), result.err());
         assertTrue(result.err().contains(json.path("analysis").asText()), result.err());
+        assertTrue(result.err().contains("[Stage 3]"), result.err());
     }
 
     @Test
