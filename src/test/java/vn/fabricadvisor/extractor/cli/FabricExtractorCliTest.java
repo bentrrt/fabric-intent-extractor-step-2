@@ -173,4 +173,36 @@ class FabricExtractorCliTest {
         assertEquals(2, run("", Map.of(), "--search", "--demo", "--analyze", "--extra").status());
         assertEquals(2, run("", Map.of(), "--search", "--demo", "--demo").status());
     }
+
+    @Test
+    void deepSeekProviderRequiresAnApiKey() throws Exception {
+        var result = run("Tìm vải cotton cho mùa hè.\n",
+                Map.of("LLM_PROVIDER", "deepseek", "LLAMA_BASE_URL", "http://127.0.0.1:1"));
+
+        assertEquals(2, result.status(), result.err());
+        assertTrue(result.err().contains("DEEPSEEK_API_KEY"), result.err());
+    }
+
+    @Test
+    void rejectsUnknownLlmProvider() throws Exception {
+        var result = run("Tìm vải cotton cho mùa hè.\n", Map.of("LLM_PROVIDER", "bogus"));
+
+        assertEquals(2, result.status(), result.err());
+        assertTrue(result.err().contains("LLM_PROVIDER"), result.err());
+    }
+
+    @Test
+    void deepSeekFlagOverridesEnvironmentAndIsStrippedFromModeParsing() throws Exception {
+        var result = run("Tìm vải cotton cho mùa hè.\n",
+                Map.of("LLM_PROVIDER", "llama", "LLAMA_BASE_URL", "http://127.0.0.1:1"), "--deepseek");
+
+        assertEquals(2, result.status(), result.err());
+        assertTrue(result.err().contains("DEEPSEEK_API_KEY"), result.err());
+
+        var demo = run("", Map.of(), "--search", "--demo", "--analyze", "--deepseek");
+        assertEquals(0, demo.status(), demo.err());
+        var json = new ObjectMapper().readTree(demo.out());
+        assertEquals(5, json.at("/search/matches").size());
+        assertFalse(json.path("analysis").asText().isBlank());
+    }
 }

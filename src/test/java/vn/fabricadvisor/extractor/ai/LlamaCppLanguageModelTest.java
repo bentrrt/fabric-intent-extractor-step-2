@@ -89,6 +89,33 @@ class LlamaCppLanguageModelTest {
     }
 
     @Test
+    void reportsLocalModelParametersAndUsage() throws Exception {
+        var statsRef = new java.util.concurrent.atomic.AtomicReference<ModelCallStats>();
+        var reply = "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"ok\"}}],"
+                + "\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":10,\"total_tokens\":60}}";
+        var server = server(new Reply(200, reply), new AtomicReference<>(), new AtomicReference<>());
+        try {
+            var model = new LlamaCppLanguageModel(mapper,
+                    "http://127.0.0.1:" + server.getAddress().getPort(), null, null,
+                    java.time.Duration.ofSeconds(10), statsRef::set);
+            assertEquals("ok", model.complete("i", "q", schema));
+        } finally {
+            server.stop(0);
+        }
+
+        ModelCallStats stats = statsRef.get();
+        assertEquals("llama", stats.provider());
+        assertEquals("(server default)", stats.model());
+        assertEquals(1536, stats.maxTokens());
+        assertEquals(50, stats.promptTokens());
+        assertEquals(10, stats.completionTokens());
+        assertEquals(60, stats.totalTokens());
+        assertTrue(stats.tokensPerSecond() > 0);
+        assertTrue(stats.format().contains("provider=llama"));
+        assertTrue(stats.format().contains("prompt_tokens=50"));
+    }
+
+    @Test
     void omitsTheResponseFormatWhenAskingForPlainText() throws Exception {
         var body = new AtomicReference<String>();
 

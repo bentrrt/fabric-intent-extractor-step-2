@@ -14,6 +14,8 @@ Goal: run stage 1 (intent extraction) on your machine, try real sentences, and s
 Check: `curl -fsS http://127.0.0.1:8080/health` must return `ok`.
 If you keep port 8080 you need no environment variables. Otherwise set `LLAMA_BASE_URL=http://host:port`.
 
+Alternative without a local model: add the `--deepseek` flag and set `DEEPSEEK_API_KEY=<key>` (optional `DEEPSEEK_MODEL`, default `deepseek-flash`). For example `mvn -q compile exec:java -Dexec.args="--deepseek --search --analyze"`. Then skip `llama-server`; the same commands work. Customer sentences are sent to DeepSeek cloud. `LLM_PROVIDER=deepseek` also works as an environment-only switch.
+
 ## 3. Run (terminal 2, in the project folder)
 | Task | Command |
 |---|---|
@@ -43,6 +45,8 @@ The output is JSON. Look at `status` first:
 `--eval` prints the number of passing cases, per-field accuracy and the failing cases. It exits with code 1 if any case fails. Cases marked "offline" run without a model.
 
 `--search --analyze` prints the Stage 2 top-5 table, then a Vietnamese analysis paragraph generated from that top 5 only. The analysis must not mention fabrics, prices, tags or scores outside the table. It takes one extra model call, so on CPU wait longer or set `LLAMA_TIMEOUT_SECONDS=1200`.
+
+After each model call, stderr prints a stats line with provider, model, endpoint, max_tokens, temperature, thinking mode, elapsed time, prompt/completion/total tokens, end-to-end tokens/s, and DeepSeek cache hit/miss tokens when available.
 
 ## 5. Sentences to try
 - Standard: "Tìm vải may áo sơ mi, chỉ lấy cotton, không lấy polyester, giá không quá 270k/m."

@@ -6,8 +6,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import vn.fabricadvisor.extractor.Resources;
+import vn.fabricadvisor.extractor.ai.DeepSeekLanguageModel;
 import vn.fabricadvisor.extractor.ai.LanguageModel;
 import vn.fabricadvisor.extractor.ai.LlamaCppLanguageModel;
+import vn.fabricadvisor.extractor.ai.ModelCallStats;
 import vn.fabricadvisor.extractor.catalog.KeywordCatalog;
 import vn.fabricadvisor.extractor.dataset.GoldenCase;
 import vn.fabricadvisor.extractor.dataset.GoldenEvaluator;
@@ -32,8 +34,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
   * Runs layer 1 from the command line.
@@ -44,6 +49,7 @@ import java.util.Map;
   *   <li>{@code --review [file]}: summarize the pending-phrases file to extend the dictionary</li>
  *   <li>{@code --search [--demo] [--analyze]}: stage 1, then rank the demo fabrics and print the points table;
  *       {@code --analyze} adds a model-written paragraph from the top 5 only</li>
+ *   <li>{@code --deepseek}: use the DeepSeek API instead of the local llama-server (can be combined with any mode)</li>
  * </ul>
  */
 public final class FabricExtractorCli {
@@ -52,7 +58,8 @@ public final class FabricExtractorCli {
     private static final String GOLDEN_SET = "/eval/golden-set.jsonl";
     private static final String USAGE = "Chạy không có đối số để nhập câu. Hoặc dùng --demo (dữ liệu mẫu), "
             + "--eval [file] (đo độ chính xác), --review [file] (xem lại cụm chờ duyệt) "
-            + "hoặc --search [--demo] [--analyze] (xếp hạng vải mẫu; --analyze thêm phân tích AI từ top 5).";
+            + "hoặc --search [--demo] [--analyze] (xếp hạng vải mẫu; --analyze thêm phân tích AI từ top 5). "
+            + "Thêm --deepseek để dùng DeepSeek API thay vì llama-server cục bộ.";
     private static final String DEMO_QUERY =
             "Mình muốn mua vải để may áo đi làm mùa hè, mặc thoáng mát, giá dưới 200 nghìn.";
 
@@ -61,7 +68,7 @@ public final class FabricExtractorCli {
 
     /** Things every mode needs. */
     private record Context(ObjectMapper mapper, InputStream input, PrintStream output, PrintStream diagnostics,
-                           Map<String, String> environment) {
+                           Map<String, String> environment, boolean deepseek) {
     }
 
     @FunctionalInterface
@@ -86,18 +93,28 @@ public final class FabricExtractorCli {
                 .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                 .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
                 .build();
-        var context = new Context(mapper, input, output, diagnostics, environment);
+        boolean deepseek = false;
+        var remaining = new ArrayList<String>();
+        for (String arg : args) {
+            if (arg.equals("--deepseek")) {
+                deepseek = true;
+            } else {
+                remaining.add(arg);
+            }
+        }
+        String[] modeArgs = remaining.toArray(String[]::new);
+        var context = new Context(mapper, input, output, diagnostics, environment, deepseek);
 
         Mode mode;
-        if (args.length == 0) {
+        if (modeArgs.length == 0) {
             mode = FabricExtractorCli::extractOneSentence;
-        } else if (args[0].equals("--demo") && args.length == 1) {
+        } else if (modeArgs[0].equals("--demo") && modeArgs.length == 1) {
             mode = FabricExtractorCli::demo;
-        } else if (args[0].equals("--eval") && args.length <= 2) {
+        } else if (modeArgs[0].equals("--eval") && modeArgs.length <= 2) {
             mode = FabricExtractorCli::evaluate;
-        } else if (args[0].equals("--review") && args.length <= 2) {
+        } else if (modeArgs[0].equals("--review") && modeArgs.length <= 2) {
             mode = FabricExtractorCli::review;
-        } else if (args[0].equals("--search") && searchOptions(args) != null) {
+        } else if (modeArgs[0].equals("--search") && searchOptions(modeArgs) != null) {
             mode = FabricExtractorCli::search;
         } else {
             diagnostics.println(USAGE);
@@ -105,7 +122,7 @@ public final class FabricExtractorCli {
         }
 
         try {
-            return mode.run(context, args);
+            return mode.run(context, modeArgs);
         } catch (IllegalArgumentException error) {
             diagnostics.println(error.getMessage());
             return 2;
@@ -159,7 +176,7 @@ public final class FabricExtractorCli {
 
     private static ExtractionOutcome extractSentence(Context context, String query)
             throws IOException, InterruptedException {
-        var extractor = new IntentExtractor(context.mapper(), llamaModel(context), mappingLog(context));
+        var extractor = new IntentExtractor(context.mapper(), languageModel(context), mappingLog(context));
         return extractor.extractOutcome(query);
     }
 
@@ -204,7 +221,7 @@ public final class FabricExtractorCli {
         String analysis = null;
         if (options.analyze() && found != null) {
             context.diagnostics().println("Đang tạo phân tích từ top 5...");
-            LanguageModel analysisModel = options.demo() ? demoAnalysisModel() : llamaModel(context);
+            LanguageModel analysisModel = options.demo() ? demoAnalysisModel() : languageModel(context);
             analysis = new RankingAnalyzer(context.mapper(), analysisModel).analyze(found, query);
         }
 
@@ -255,9 +272,9 @@ public final class FabricExtractorCli {
         try (InputStream file = args.length == 2 ? Files.newInputStream(Path.of(args[1])) : Resources.open(GOLDEN_SET)) {
             cases = GoldenCase.read(context.mapper(), file);
         }
-        context.diagnostics().println("Chạy " + cases.size() + " câu mẫu qua llama-server...");
+        context.diagnostics().println("Chạy " + cases.size() + " câu mẫu qua mô hình AI...");
         // Do not write pending phrases: the golden set is our own data, not customer sentences.
-        var extractor = new IntentExtractor(context.mapper(), llamaModel(context));
+        var extractor = new IntentExtractor(context.mapper(), languageModel(context));
         var report = new GoldenEvaluator(extractor, context.diagnostics()::println).run(cases);
         context.output().print(report.format());
         return report.allPassed() ? 0 : 1;
@@ -279,17 +296,30 @@ public final class FabricExtractorCli {
         return 0;
     }
 
-    private static LanguageModel llamaModel(Context context) {
+    /** --deepseek flag or LLM_PROVIDER selects the cloud provider; otherwise local llama-server is used. */
+    private static LanguageModel languageModel(Context context) {
         var environment = context.environment();
-        return new LlamaCppLanguageModel(context.mapper(),
-                environment.getOrDefault("LLAMA_BASE_URL", LlamaCppLanguageModel.DEFAULT_BASE_URL),
-                environment.get("LLAMA_MODEL"), environment.get("LLAMA_API_KEY"),
-                requestTimeout(environment));
+        String provider = context.deepseek()
+                ? "deepseek"
+                : environment.getOrDefault("LLM_PROVIDER", "llama").strip().toLowerCase(Locale.ROOT);
+        Consumer<ModelCallStats> stats = info -> context.diagnostics().println(info.format());
+        return switch (provider) {
+            case "", "llama" -> new LlamaCppLanguageModel(context.mapper(),
+                    environment.getOrDefault("LLAMA_BASE_URL", LlamaCppLanguageModel.DEFAULT_BASE_URL),
+                    environment.get("LLAMA_MODEL"), environment.get("LLAMA_API_KEY"),
+                    requestTimeout(environment, "LLAMA_TIMEOUT_SECONDS"), stats);
+            case "deepseek" -> new DeepSeekLanguageModel(context.mapper(),
+                    environment.getOrDefault("DEEPSEEK_BASE_URL", DeepSeekLanguageModel.DEFAULT_BASE_URL),
+                    environment.getOrDefault("DEEPSEEK_MODEL", DeepSeekLanguageModel.DEFAULT_MODEL),
+                    environment.get("DEEPSEEK_API_KEY"),
+                    requestTimeout(environment, "DEEPSEEK_TIMEOUT_SECONDS"), stats);
+            default -> throw new IllegalArgumentException("LLM_PROVIDER chỉ hỗ trợ llama hoặc deepseek.");
+        };
     }
 
-    /** Default matches the original 3-minute limit. Set LLAMA_TIMEOUT_SECONDS for a slow CPU-only model. */
-    private static Duration requestTimeout(Map<String, String> environment) {
-        String raw = environment.get("LLAMA_TIMEOUT_SECONDS");
+    /** Default 3-minute limit. Set *_TIMEOUT_SECONDS for a slow model or network. */
+    private static Duration requestTimeout(Map<String, String> environment, String variable) {
+        String raw = environment.get(variable);
         if (raw == null || raw.isBlank()) {
             return Duration.ofMinutes(3);
         }
@@ -300,7 +330,7 @@ public final class FabricExtractorCli {
             }
             return Duration.ofSeconds(seconds);
         } catch (NumberFormatException error) {
-            throw new IllegalArgumentException("LLAMA_TIMEOUT_SECONDS phải là số giây dương.");
+            throw new IllegalArgumentException(variable + " phải là số giây dương.");
         }
     }
 

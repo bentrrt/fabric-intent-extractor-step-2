@@ -12,6 +12,7 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.function.Consumer;
 
 public final class LlamaCppLanguageModel implements LanguageModel {
     public static final String DEFAULT_BASE_URL = "http://127.0.0.1:8080";
@@ -26,6 +27,7 @@ public final class LlamaCppLanguageModel implements LanguageModel {
     private final String model;
     private final String apiKey;
     private final Duration requestTimeout;
+    private final Consumer<ModelCallStats> statsListener;
 
     public LlamaCppLanguageModel(ObjectMapper mapper, String baseUrl, String model) {
         this(mapper, baseUrl, model, null);
@@ -33,12 +35,17 @@ public final class LlamaCppLanguageModel implements LanguageModel {
 
     /** apiKey may be null. When llama-server runs with --api-key, pass the key via the LLAMA_API_KEY environment variable. */
     public LlamaCppLanguageModel(ObjectMapper mapper, String baseUrl, String model, String apiKey) {
-        this(mapper, baseUrl, model, apiKey, DEFAULT_REQUEST_TIMEOUT);
+        this(mapper, baseUrl, model, apiKey, DEFAULT_REQUEST_TIMEOUT, stats -> { });
     }
 
     /** requestTimeout controls how long one model call may take. */
     public LlamaCppLanguageModel(ObjectMapper mapper, String baseUrl, String model, String apiKey,
                                  Duration requestTimeout) {
+        this(mapper, baseUrl, model, apiKey, requestTimeout, stats -> { });
+    }
+
+    public LlamaCppLanguageModel(ObjectMapper mapper, String baseUrl, String model, String apiKey,
+                                 Duration requestTimeout, Consumer<ModelCallStats> statsListener) {
         if (requestTimeout == null || requestTimeout.isZero() || requestTimeout.isNegative()) {
             throw new IllegalArgumentException("Thời gian chờ llama-server phải lớn hơn 0.");
         }
@@ -47,6 +54,7 @@ public final class LlamaCppLanguageModel implements LanguageModel {
         this.model = model == null ? "" : model.strip();
         this.apiKey = apiKey == null || apiKey.isBlank() ? null : apiKey.strip();
         this.requestTimeout = requestTimeout;
+        this.statsListener = statsListener == null ? stats -> { } : statsListener;
         // llama-server speaks HTTP/1.1. Pin the version so HttpClient does not try to upgrade to h2c.
         this.httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
@@ -89,6 +97,7 @@ public final class LlamaCppLanguageModel implements LanguageModel {
                 .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(requestBody)))
                 .build();
 
+        long started = System.nanoTime();
         HttpResponse<String> response;
         try {
             response = httpClient.send(
@@ -144,7 +153,21 @@ public final class LlamaCppLanguageModel implements LanguageModel {
         if (!content.isTextual() || content.textValue().isBlank()) {
             throw new IOException("llama-server không trả về nội dung trích xuất.");
         }
+        JsonNode usage = payload.path("usage");
+        long elapsedMillis = (System.nanoTime() - started) / 1_000_000;
+        statsListener.accept(new ModelCallStats(
+                "llama", model.isEmpty() ? "(server default)" : model, endpoint.toString(),
+                MAX_OUTPUT_TOKENS, 0.0, "n/a", elapsedMillis,
+                intOrNull(usage, "prompt_tokens"),
+                intOrNull(usage, "completion_tokens"),
+                intOrNull(usage, "total_tokens"),
+                null, null));
         return content.textValue();
+    }
+
+    private static Integer intOrNull(JsonNode node, String field) {
+        JsonNode value = node.path(field);
+        return value.isNumber() ? value.asInt() : null;
     }
 
     /** The beginning of the llama-server error response body, to distinguish "context too long" from other errors. */

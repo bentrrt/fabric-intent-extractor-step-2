@@ -50,6 +50,35 @@ mvn -q compile exec:java
 
 Type one sentence and press Enter. Run the command again for each test case. For a different address, set `LLAMA_BASE_URL` (default `http://127.0.0.1:8080`). Set `LLAMA_MODEL` if the server requires a model name.
 
+## Run with the DeepSeek API instead of a local model
+
+Add the `--deepseek` flag to any command; no `llama-server` is needed:
+
+```bash
+export DEEPSEEK_API_KEY=sk-...
+# Optional: export DEEPSEEK_MODEL=deepseek-flash   (default; use deepseek-v4-pro or another model if available)
+# Optional: export DEEPSEEK_BASE_URL=https://api.deepseek.com
+# Optional: export DEEPSEEK_TIMEOUT_SECONDS=180
+mvn -q compile exec:java -Dexec.args="--deepseek --search --analyze"
+```
+
+The flag can be placed anywhere in the arguments. Without `--deepseek`, local `llama-server` is used as before. `LLM_PROVIDER=deepseek` also works as an environment-only switch, and `LLM_PROVIDER=llama` forces local mode unless `--deepseek` is passed. DeepSeek works for all modes that call the model (`--search`, `--search --analyze`, `--eval`, no-argument mode). Stage 1/2 JSON requests use DeepSeek JSON mode (`response_format: json_object`) and append the JSON schema to the system prompt because DeepSeek does not accept the llama.cpp `json_schema` format. Stage 3 sends a plain-text request. Thinking mode is disabled for speed.
+
+Customer sentences are sent to the DeepSeek cloud when this provider is selected. Do not use it with sensitive customer data unless that is allowed. `pending-mappings.jsonl` and logs stay local.
+
+## Model call statistics
+
+After every model call, stderr prints one line with the request parameters, elapsed time, token usage and throughput, for example:
+
+```text
+[AI] provider=deepseek model=deepseek-flash endpoint=https://api.deepseek.com/chat/completions max_tokens=4096 temperature=0.0 thinking=disabled time=2.31s prompt_tokens=1234 completion_tokens=231 total_tokens=1465 tokens/s=633.8 cache_hit_tokens=800 cache_miss_tokens=434
+```
+
+- DeepSeek returns `prompt_tokens`, `completion_tokens`, `total_tokens` and cache hit/miss counts; local `llama-server` prints token counts when its response includes `usage`.
+- `tokens/s` is end-to-end `total_tokens / elapsed time`, including prompt processing and network time.
+- `--demo --analyze` makes no model call and prints no stats line.
+- The API key is never printed.
+
 ## Structure
 
 The Java packages are under `src/main/java/vn/fabricadvisor/extractor`.
@@ -72,7 +101,7 @@ The Java packages are under `src/main/java/vn/fabricadvisor/extractor`.
 | `service/ExtractionOutcome.java` | Result envelope with status `ok`, `needs_clarification`, `out_of_scope` or `failed`. |
 | `service/PriceMentions.java` and `service/VietnameseNumberWords.java` | Read prices from the original sentence: `200k`, `1tr2`, `hai trăm nghìn` (two hundred thousand), `từ … đến …` (from … to …), `trở lên` (or more). |
 | `service/PriceEvidence.java` | Checks the model's prices against the original sentence and locks the price with `const` in the schema when the sentence is unambiguous. |
-| `ai/LanguageModel.java` and `ai/LlamaCppLanguageModel.java` | Model interface and the `llama-server` API client. |
+| `ai/LanguageModel.java`, `ai/LlamaCppLanguageModel.java`, `ai/DeepSeekLanguageModel.java` | Model interface, local `llama-server` client, and DeepSeek chat completions client (`LLM_PROVIDER=deepseek`). |
 | `search/` | Stage 2: `FabricCsv` (reads the demo fabrics and checks every tag against the catalog), `SqliteFabricStore` + `CandidateQuery` (SQL filters), `SearchRequest` (what the customer asked for), `FabricRanker` (points table), `FabricSearch` (entry point). |
 | `src/main/resources/search/` | `schema.sql` (two tables) and `fabrics.csv` (the hand-filled demo fabrics). |
 | `src/main/resources/catalog/fabric-keywords.json` | Catalog of ids and their Vietnamese phrasings. |
